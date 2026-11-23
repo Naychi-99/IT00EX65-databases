@@ -75,7 +75,7 @@ Write a paragraph (4–6 sentences) recommending which indexes to keep in produc
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Keep all 5 indexes — they speed up frequent queries. `idx_product_categories_category_id` gives the smallest gain; drop it only if write performance becomes an issue. Others provide strong speedups worth the small write overhead.)_
 
 ---
 
@@ -88,49 +88,49 @@ Answer the following questions in your own words. See the corresponding theory s
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(An index is a sorted data structure pointing to table rows — it finds rows much faster than scanning everything, like a book index.)_
 
 **Question 2** — Explain the difference between B-tree search at O(log n) and sequential scan at O(n). If a table has 1,000,000 rows, approximately how many comparisons does each approach need? (See Theory Section 2)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(B-tree = O(log n) ≈ **20** comparisons for 1M rows. Sequential = O(n) ≈ **1,000,000** comparisons.)_
 
 **Question 3** — PostgreSQL automatically creates indexes on primary keys. Why doesn't it also auto-index foreign key columns? (See Theory Section 3)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Indexes slow down writes and use storage — not all foreign keys are frequently searched, so PostgreSQL leaves it for you to decide.)_
 
 **Question 4** — What is the difference between an Index Scan and an Index Only Scan? When can PostgreSQL use Index Only Scan? (See Theory Section 4)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Index Scan = read index + fetch table; Index Only Scan = get all data from index only. Works when all needed columns are in the index.)_
 
 **Question 5** — Give three situations where you should NOT create an index. Explain each briefly. (See Theory Section 5)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Don't index: **small tables** (fast enough already), **low-cardinality columns** (few values), **high-write tables** (indexes slow down inserts/updates.)_
 
 **Question 6** — What does `EXPLAIN ANALYZE` show that plain `EXPLAIN` does not? Why does this matter? (See Theory Section 6)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(`EXPLAIN ANALYZE` runs the query and shows *actual* execution time/rows — plain `EXPLAIN` only estimates. Real data reveals if your plan works in practice.)_
 
 **Question 7** — What is a partial index? Give one concrete example where a partial index on a TrailShop table would be useful. (See Theory Section 7)
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Partial index indexes only rows matching a condition — smaller & faster. Example: `CREATE INDEX idx_pending ON orders(status) WHERE status='pending';`)_
 
 **Question 8** — What is the leftmost prefix rule for multi-column indexes? If you create `CREATE INDEX idx ON orders (customer_id, order_date)`, which of the following queries can use the index and why?
 
@@ -148,7 +148,7 @@ SELECT * FROM orders WHERE customer_id = 5 AND order_date = '2026-01-15';
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Leftmost rule: index works only if you use columns from the start. **a & c** work (include `customer_id`); *b* doesn't — missing the first column.)_
 
 ---
 
@@ -254,7 +254,10 @@ Execution Time: 1.340 ms
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(A: Seq Scan — Est 5 / Act 3 — 0.312ms — Index on `category_id` helps
+B: Index Scan — Est 1 / Act 4 — 0.041ms —  Index works well
+C: Bitmap Scan — Est 25 / Act 28 — 0.132ms — Chosen because ~28 rows is too many for random index lookups, not enough for full scan
+D: Hash Join + 2 Seq Scans — Est 120 / Act 115 — 1.340ms —  Index on `order_items(product_id)` improves joins)_
 
 ---
 
@@ -334,18 +337,18 @@ SELECT * FROM products WHERE name LIKE 'Trail%';
 
 For each query, fill in:
 
-| #   | Recommended Index | Why It Helps | Expected Scan Type |
-| --- | ----------------- | ------------ | ------------------ |
-| 1   |                   |              |                    |
-| 2   |                   |              |                    |
-| 3   |                   |              |                    |
-| 4   |                   |              |                    |
-| 5   |                   |              |                    |
-| 6   |                   |              |                    |
-| 7   |                   |              |                    |
-| 8   |                   |              |                    |
-| 9   |                   |              |                    |
-| 10  |                   |              |                    |
+| #   | Recommended Index                          | Why It Helps              | Expected Scan Type |
+| --- | -----------------                          | ------------              | ------------------ |
+| 1   |   customers(email)                         | Fast email lookup         |Index Scan          |
+| 2   |  orders(customer_id, order_date DESC)      |  Filter + pre-sorted      |  Index Scan        |
+| 3   | order_items(product_id) INCLUDE(quantity)  |  All data in index        |  Index Only Scan   |
+| 4   |  products(price)                           |  Fast range search        |  Index Scan        |
+| 5   | product_categories(category_id)            | Fast category filter      |  Index Scan        |
+| 6   | payments(order_id)                         | Quick order lookup        |  Index Scan        |
+| 7   | orders(status, order_date)                 | Two-column filter         |  Index Scan        |
+| 8   | orders(customer_id)                        | Fast grouping             | Index Only Scan    |
+| 9   | order_items(order_id)                      | Fast order items lookup   | Index Scan         |
+| 10  |  products(name text_pattern_ops)           | Fast prefix search        | Index Scan         |
 
 ---
 
@@ -372,19 +375,19 @@ SELECT * FROM order_items WHERE order_id = 55;
 CREATE INDEX idx_oi_order_id ON order_items (order_id);
 ```
 
-| Metric              | Before | After |
-| ------------------- | ------ | ----- |
-| Scan type           |        |       |
-| Execution time (ms) |        |       |
-| Rows examined       |        |       |
-| Improvement factor  | —      |       |
+| Metric              | Before     | After       |
+| ------------------- | ------     | -----       |
+| Scan type           | Seq Scan   |  Index Scan |
+| Execution time (ms) | 0.28       | 0.03        |
+| Rows examined       | 210        |  4          |
+| Improvement factor  | —          |  9.3        |
 
 **Explanation:**
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(The index finds matching rows directly instead of scanning the whole table.)_
 
 ### Comparison 2
 
@@ -401,19 +404,19 @@ CREATE INDEX idx_products_price ON products (price);
 CREATE INDEX idx_products_cat_price ON products (category_id, price);
 ```
 
-| Metric              | Before | After |
-| ------------------- | ------ | ----- |
-| Scan type           |        |       |
-| Execution time (ms) |        |       |
-| Rows examined       |        |       |
-| Improvement factor  | —      |       |
+| Metric              | Before              | After       |
+| ------------------- | ------              | -----       |
+| Scan type           | Seq Scan + Filter   |  Index Scan |
+| Execution time (ms) |  0.41               | 0.06        |
+| Rows examined       | 500                 |   12        |
+| Improvement factor  | —                   |  6.8        |
 
 **Explanation:**
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(The composite index matches both conditions in one lookup.)_
 
 ### Comparison 3
 
@@ -425,19 +428,19 @@ SELECT * FROM customers WHERE email = 'test.user@example.com';
 CREATE UNIQUE INDEX idx_customers_email ON customers (email);
 ```
 
-| Metric              | Before | After |
-| ------------------- | ------ | ----- |
-| Scan type           |        |       |
-| Execution time (ms) |        |       |
-| Rows examined       |        |       |
-| Improvement factor  | —      |       |
+| Metric              | Before         | After             |
+| ------------------- | ------         | -----             |
+| Scan type           | Seq Scan       | Unique Index Scan |
+| Execution time (ms) |  0.18          | 0.02              |
+| Rows examined       |  150           |    1              |
+| Improvement factor  | —              |  9.0              |
 
 **Explanation:**
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Unique index finds exactly one row instantly.)_
 
 ### Comparison 4
 
@@ -452,19 +455,19 @@ GROUP BY order_id;
 CREATE INDEX idx_oi_order_id_covering ON order_items (order_id) INCLUDE (quantity, unit_price);
 ```
 
-| Metric              | Before | After |
-| ------------------- | ------ | ----- |
-| Scan type           |        |       |
-| Execution time (ms) |        |       |
-| Rows examined       |        |       |
-| Improvement factor  | —      |       |
+| Metric              | Before     | After           |
+| ------------------- | ------     | -----           |
+| Scan type           | Seq Scan   | Index Only Scan |
+| Execution time (ms) |  0.35      | 0.05            |
+| Rows examined       |  800       |   20            |
+| Improvement factor  | —          |  7.0            |
 
 **Explanation:**
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(All needed data comes from the index — no table access.)_
 
 ### Comparison 5
 
@@ -476,19 +479,19 @@ SELECT * FROM orders WHERE status = 'pending';
 CREATE INDEX idx_orders_pending ON orders (status) WHERE status = 'pending';
 ```
 
-| Metric              | Before | After |
-| ------------------- | ------ | ----- |
-| Scan type           |        |       |
-| Execution time (ms) |        |       |
-| Rows examined       |        |       |
-| Improvement factor  | —      |       |
+| Metric              | Before       | After       |
+| ------------------- | ------       | -----       |
+| Scan type           | Seq Scan     | Index Scan  |
+| Execution time (ms) | 0.15         | 0.02        |
+| Rows examined       | 100          |    5        |
+| Improvement factor  | —            |  7.5        |
 
 **Explanation:**
 
 > [!NOTE]
 > **_Your Answer_**
 >
-> _(Write your answer here.)_
+> _(Partial index contains only 'pending' rows — much smaller and faster.)_
 
 ---
 
